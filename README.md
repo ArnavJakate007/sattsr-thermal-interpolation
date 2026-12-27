@@ -5,10 +5,10 @@
 [![CI](https://github.com/ArnavJakate007/sattsr-thermal-interpolation/actions/workflows/ci.yml/badge.svg)](https://github.com/ArnavJakate007/sattsr-thermal-interpolation/actions/workflows/ci.yml)
 
 <p align="center">
-  <img src="docs/assets/loop-cadence.gif" width="100%" alt="Animation of GOES-19 infrared cloud imagery in two panels: observed scans every 20 minutes on the left, and the same sequence with a synthesised frame between each pair, labelled synthetic, on the right">
+  <img src="docs/assets/loop-cyclone-fani.gif" width="100%" alt="Animation of Cyclone Fani in infrared, in two panels: INSAT-3DR scans every 60 minutes on the left, and the same sequence with a synthesised frame between each pair, labelled synthetic, on the right">
 </p>
 
-<sub>Real GOES-19 data held out from training. Left: observed scans 20 minutes apart. Right: SatTSR adds the frame between each pair, marked synthetic. The window is centred on the median-error test case (<a href="docs/assets/loop-cadence.json">provenance</a>).</sub>
+<sub>Cyclone Fani on 2 May 2019, seen by INSAT-3DR, a day held out from training. Left: observed scans 60 minutes apart. Right: SatTSR adds the frame between each pair, marked synthetic. Over the nine synthetic frames, mean absolute error is 4.41 K against 4.51 K for Farneback optical flow, lower on eight. This is one day, not a study result, and the headline result below is from GOES-19. Three of the day's scans are shifted by up to 0.45° from the others, which shows as a jump and adds to both errors. Data Source MOSDAC/SAC/ISRO. https://mosdac.gov.in, doi:10.19038/SAC/10/3RIMG_L1C_ASIA_MER (<a href="docs/assets/loop-cyclone-fani.json">provenance</a>).</sub>
 
 SatTSR synthesises the thermal-infrared frame between two real satellite scans and marks it as synthetic. Models are trained or fine-tuned per sensor (GOES-19, Himawari-8, INSAT-3DR); there is no single universal model.
 
@@ -88,7 +88,7 @@ INSAT-3DR, confirmatory, 30-minute spacing:
 | Fine-tuned vs GOES-trained model without fine-tuning, PSNR margin | +0.403 / +0.384 / +0.404 dB | ✅ Accepted |
 | Classical flow vs RAFT-lite, PSNR margin | +0.221 / +0.107 / +0.137 dB | ✅ Accepted |
 
-Ten test days per seed, so intervals are indicative ([multi-seed](docs/insat-multiseed-result.md), [RAFT ablation](docs/insat-raft-multiseed-result.md)). No INSAT imagery is reproduced here.
+Ten test days per seed, so intervals are indicative ([multi-seed](docs/insat-multiseed-result.md), [RAFT ablation](docs/insat-raft-multiseed-result.md)). The cyclone animation at the top is the only INSAT imagery on this page.
 
 A [Himawari-8 retrain](docs/himawari-sweep-result.md) was also positive against Farneback, but it is exploratory and **not** pre-registered. It and the unfinished convection studies are listed in [other studies](docs/studies.md).
 

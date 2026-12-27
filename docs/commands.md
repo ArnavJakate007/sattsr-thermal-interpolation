@@ -29,7 +29,7 @@ Run from the repository root.
 | Evaluate H1′ | `python scripts/evaluate_h1prime.py` | frame cache, checkpoints |
 | Calibration evaluation | `python scripts/calibration_eval.py` | frame cache, checkpoints |
 | Comparison figures | `python scripts/make_comparison_figures.py` | frame cache, checkpoints |
-| README animation | `python scripts/make_loop.py` | frame cache and weights |
+| README animation | `python scripts/make_loop.py` | the saved Cyclone Fani run |
 | Export result summaries | `python scripts/export_result_summaries.py` | evaluation reports, frame cache |
 | Dashboard screenshots | `node scripts/capture_dashboard.mjs <run-id> [port]` | a running server with that run, Chrome |
 
