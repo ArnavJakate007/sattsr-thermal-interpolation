@@ -21,7 +21,7 @@ Paths are relative to `docs/assets/`.
 
 | Figure | Source | Redrawn from a clone? |
 |---|---|---|
-| `loop-cadence.gif` | GOES-19 frame cache, `clean_classical_s1337`; window centred on the H1′ median case (`loop-cadence.json`) | No: needs weights |
+| `loop-cyclone-fani.gif` | Saved INSAT-3DR run for 2 May 2019, `insat_v4_s1337`; window centred on the storm's mean best-track longitude (`loop-cyclone-fani.json`) | No: needs the run |
 | `crop-median-light.png`, `-dark.png` | The H1′ median case; the window where linear blending has its largest error (`crop-median.json`) | No |
 | `system-architecture-*.svg`, `model-architecture-*.svg` | The source code | Yes |
 | `reconstruction-comparison.png`, `-1min.png` | GOES-19 frame cache and checkpoints; cases chosen from `docs/results/samples/` | No |
@@ -34,7 +34,7 @@ The comparison cases are the nearest-rank median and 90th percentile of SatTSR's
 
 ## Not produced
 
-- **INSAT imagery:** redistribution permission is unresolved. INSAT results are reported as text only, and existing INSAT files are untouched.
+- **INSAT comparison figures:** INSAT results are reported as text. The only INSAT imagery in the README is the cyclone animation (see the third pass).
 - **Himawari figures:** no per-sample summaries were exported for Himawari; its results are text from `docs/himawari-sweep-result.md`.
 - **Motion-tab screenshot:** not captured, as the run has no motion-vector product.
 
@@ -80,3 +80,11 @@ A visual review found the figures unreadable at GitHub's display width and no mo
 - The README keeps two charts, each with a light and a dark version. The rest moved to `docs/results/figures.md`, and the exploratory studies to `docs/studies.md`.
 - Two dashboard screenshots instead of five; the advantage map is shown with the app's legend.
 - Results come before the architecture, which is now collapsed. The observation-gap schematic and the badge strip were removed.
+
+## Third pass, 2026-12-28
+
+The GOES-19 animation was replaced with one of Cyclone Fani, at the owner's request.
+
+- The owner chose to publish INSAT-derived frames, observed and synthetic, with the MOSDAC credit and DOI. MOSDAC's [data dissemination guidelines](https://www.mosdac.gov.in/look/DOCS/mosdac-data-guidelines_english.pdf) do not allow redistributing downloaded products and do allow distributing value-added products. They do not say which of those a picture of an observed frame is.
+- The 00:15, 00:45 and 05:45 UTC scans are shifted by 7 to 9 grid cells (0.35° to 0.45°) relative to the others, found by phase correlation of consecutive observations. The cause was not traced. All nine synthetic frames are kept in the quoted errors.
+- The generator stops if a synthetic frame's error differs from the run's validation record by more than 0.001 K.
