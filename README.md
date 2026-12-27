@@ -1,312 +1,235 @@
-﻿# SatTSR — Satellite Thermal Interpolation
+﻿# SatTSR
 
-**A learned optical-flow interpolator that synthesises the missing frame between two real geostationary thermal-IR observations. Pre-registered result (H2-1min): mean ΔPSNR +2.59 dB vs linear interpolation, all three per-seed deltas positive (1-minute GOES-19; recorded result for 3 seeds; 2 seeds s2024, s7 re-verified against recorded checkpoint hashes; seed-1337 checkpoint later overwritten). Observed MAE results: −0.05 K vs linear, −0.19 K vs Farneback baseline.**
-
+**Temporal super-resolution for geostationary thermal-infrared imagery, evaluated on three sensors**
 
 [![CI](https://github.com/ArnavJakate007/sattsr-thermal-interpolation/actions/workflows/ci.yml/badge.svg)](https://github.com/ArnavJakate007/sattsr-thermal-interpolation/actions/workflows/ci.yml)
----
 
-## In 30 seconds
+<p align="center">
+  <img src="docs/assets/loop-cadence.gif" width="100%" alt="Animation of GOES-19 infrared cloud imagery in two panels: observed scans every 20 minutes on the left, and the same sequence with a synthesised frame between each pair, labelled synthetic, on the right">
+</p>
 
-- **What it does.** Given two real brightness-temperature frames, the model synthesises the frame midway between them using a coarse-to-fine optical-flow interpolator (IFNet). In the headline 1-minute task the two inputs are 2 minutes apart, so the synthesised frame is 1 minute from each. Evaluated at 1-minute cadence (H1-1min), 10-minute cadence (H1, H1′, Himawari) and 30-minute cadence (INSAT-3DR); the original H1, on the 10-minute test split, was rejected. Every output is flagged `synthetic=1` in the NetCDF so it can never be confused with a real observation.
-- **What works.** When trained and tested on 1-minute GOES-19 data, the model reduces MAE by **0.05 K over linear interpolation** (ΔPSNR +2.5–2.7 dB) and 0.19 K over the Farneback baseline (ΔPSNR +7.5 dB), recorded result for 3 seeds (2 seeds s2024, s7 re-verifiable against recorded checkpoint hashes; seed-1337 checkpoint later overwritten), all 11 held-out test weeks. The linear margin is the more informative headline: Farneback is weak at 1-minute spacing (simple linear blending also beats it by 0.14 K). The same architecture, retrained on Himawari-8 10-minute data with identical hyperparameters, achieves mean ΔPSNR +0.56 dB over Farneback (3 seeds; exploratory, not pre-registered). ABI Band 13 NEdT is approximately 0.1 K (inferred from other IR bands — not separately documented for Band 13 in the GOES-R fact sheets); sensor noise sets a floor on achievable error; the model’s MAE of 0.14 K is already near it, so headroom is small, but a 0.05 K mean gain can still be statistically real.
-- **What does not work yet.** 10-minute to 1-minute densification (producing 9 consecutive frames from one gap) has not been tested end-to-end. Model weights are not yet released. H1 (10-minute-trained model on the 10-minute test split) was rejected: 1 of 3 seeds passed. A post-hoc diagnostic traced the failure to a protocol deviation in the missing-data fill: missing pixels reached the model as 180 K but reached Farneback as the field mean ([docs/test-result.md](docs/test-result.md)).
+<sub>Real GOES-19 data held out from training. Left: observed scans 20 minutes apart. Right: SatTSR adds the frame between each pair, marked synthetic. The window is centred on the median-error test case (<a href="docs/assets/loop-cadence.json">provenance</a>).</sub>
 
----
+SatTSR synthesises the thermal-infrared frame between two real satellite scans and marks it as synthetic. Models are trained or fine-tuned per sensor (GOES-19, Himawari-8, INSAT-3DR); there is no single universal model.
 
-## Hero figure
+**Headline result.** On held-out 1-minute GOES-19 data, mean PSNR is **+2.59 dB above linear interpolation** (pre-registered; one of the three checkpoints has since been overwritten). The absolute gain is small: mean absolute error falls from 0.190 K to 0.140 K. At 10-minute spacing, where the differences show in pictures, it is 0.872 K, against 0.949 K for Farneback optical flow and 1.575 K for linear blending.
 
-![MAE bar chart: linear blend 0.190 K, Farneback 0.331 K, SatTSR model 0.140 K (mean across 3 recorded seeds; mean of s2024, s7 alone is also 0.140 K), with seed-range error bars, y-axis from zero](docs/figures/mae_bar.png)
-
-**Figure 1.** Mean absolute error (K) on the 1-minute GOES-19 held-out test set (3 273 triplets, 11 weeks). Pre-registered result (H2-1min): mean ΔPSNR +2.59 dB vs linear, all three per-seed deltas positive. Observed MAE margins: model 0.140 K vs linear 0.190 K (−0.05 K) and Farneback 0.331 K (−0.19 K). Error bars show the min–max range across 3 seeds (1337, 2024, 7). Lower is better. Source: `reports/h1_1min/test_clean_classical_1min_s{1337,2024,7}.json`.
-
-![Per-seed MAE dot plot: s2024 (filled triangle) and s7 (filled square) re-verified against recorded hashes; s1337 (hollow circle) checkpoint overwritten](docs/figures/mae_per_seed.png)
-
-**Figure 2.** Per-seed MAE on the 1-minute GOES-19 test set. Hollow circle (○) = s1337 — the 1-min checkpoint was overwritten on 2026-12-21 and cannot be re-verified; the recorded MAE value is shown but marked. Filled markers = s2024 and s7 (re-verified against recorded hashes). Source: `reports/h1_1min/test_clean_classical_1min_s{seed}.json` (generated by `scripts/make_readme_figures.py`).
-
-> **No real-frame comparison image is included** because no sample satellite frame is bundled with this repo. The dashboard (see below) shows real vs. synthesised frames from held-out data when you run the web UI.
+[Results](#results) · [Dashboard](#dashboard) · [How it works](#how-it-works) · [Quickstart](#installation-and-quickstart) · [Limitations](#limitations-and-future-work) · [Documentation](#documentation-and-references)
 
 ---
 
-## Pipeline
+## The problem
 
-```mermaid
-flowchart LR
-    A["Frame A\n(t − 1 min, real BT)"] --> IFNet
-    B["Frame B\n(t + 1 min, real BT)"] --> IFNet
-    IFNet["IFNet\ncoarse-to-fine\noptical-flow\ninterpolator"] --> C["Synthesised frame at t\nsynthetic=1 flag"]
-    IFNet -.-> D["Uncertainty map (optional)\n(per-pixel σ, variance-head checkpoints only)"]
-    C --> E["Output NetCDF\nsynthetic=1 written\nby single writer"]
-```
+A geostationary imager revisits a scene at a fixed interval, and whatever the cloud tops do between two scans is not observed. Synthesising the missing instant gives a denser sequence. It does not create new observations: every synthesised frame is an estimate, and is labelled as one.
 
-**Figure 3.** Inference pipeline (Mermaid). Two real brightness-temperature frames feed IFNet. Every output frame carries `synthetic=1` so it can never be confused with a real observation. The dashed uncertainty path exists only for checkpoints trained with the optional variance head; the checkpoints behind the 1-minute and H1′ results do not have it.
+The research question is narrow: **does a learned correction on top of classical optical flow beat strong simple baselines, under rules fixed before the test data was scored?**
 
-![Inference pipeline SVG](docs/figures/pipeline.svg)
+## Results
 
-**Figure 4.** Same pipeline as an SVG (generated by `scripts/make_readme_figures.py`).
+### What the error looks like
 
----
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/crop-median-dark.png">
+    <img src="docs/assets/crop-median-light.png" width="100%" alt="Zoomed patch of one held-out case: the observed frame, then linear, Farneback and SatTSR reconstructions with their error maps. Linear has much larger error; Farneback and SatTSR are close, 1.61 K and 1.56 K">
+  </picture>
+</p>
 
-## Results at a glance
+A zoomed patch of the median 10-minute test case, chosen by rule: where linear blending has its largest error. Linear blending smears moving cloud. Farneback and SatTSR both follow the motion and are close to each other. Over the whole field the errors are 2.49 K (linear), 0.98 K (Farneback) and 0.88 K (SatTSR).
 
-### Status table
+Full comparisons, median and 90th-percentile cases: [10-minute](docs/assets/reconstruction-comparison.png) · [1-minute](docs/assets/reconstruction-comparison-1min.png).
 
-| Hypothesis | Description | Status | Result doc |
-|-----------|-------------|--------|-----------|
-| **H1** | 10-min-trained model beats Farneback (MAE and RMSE) on the 10-min test split | ❌ Rejected: 1 of 3 seeds passed. Post-hoc diagnostic: missing-data fill deviation (180 K on the model path only) | [docs/test-result.md](docs/test-result.md) |
-| **H1′** | Same 10-min models on mesoscale 10-min hold-out (10-min cadence, 356 triplets, 10 weeks) | ✅ Accepted 3/3 seeds — ΔMAE +0.075–+0.079 K vs Farneback | [docs/h1prime-result.md](docs/h1prime-result.md) |
-| **H4′** | Compact model (32-channel, −64 % params) non-inferior to A0 on mesoscale hold-out (pre-registered) | ✅ Non-inferior, 3/3 seeds confirmed out-of-sample | [docs/h1prime-result.md](docs/h1prime-result.md) |
-| **H2** | Classical flow beats RAFT-lite | ✅ Accepted 3/3 seeds — RAFT worse on every metric | [docs/test-result.md](docs/test-result.md) |
-| **H1-1min** | Model trained and tested at 1-min cadence. Pre-registered rule: beats Farneback on MAE **and** RMSE, block-bootstrap clear of zero, in ≥2/3 seeds. The +0.05 K MAE vs linear was **not** pre-registered (observed result only). | ✅ Confirmed — ΔMAE +0.05 K vs linear (+0.19 K vs Farneback), 11/11 weeks; recorded result for 3 seeds; 2 seeds s2024, s7 re-verified against recorded hashes; seed-1337 checkpoint later overwritten | [docs/h1-1min-result.md](docs/h1-1min-result.md) |
-| **H2-1min** | Model beats linear baseline on PSNR. Pre-registered rule: all three per-seed ΔPSNR positive, mean > +0.3 dB. | ✅ Confirmed — mean ΔPSNR +2.59 dB vs linear (recorded result for 3 seeds; 2 seeds s2024, s7 re-verified; seed-1337 checkpoint later overwritten; the rule's conditions also hold on s2024 and s7 alone) | [docs/h1-1min-result.md](docs/h1-1min-result.md) |
-| **Architecture retrained on Himawari-8** | Same IFNet architecture, retrained from scratch on Himawari-8 (10-min cadence, identical hyperparameters) | ✅ 3/3 seeds positive ΔPSNR vs Farneback; per seed +0.634, +0.515, +0.536 dB (mean +0.56 dB); not pre-registered | [docs/himawari-sweep-result.md](docs/himawari-sweep-result.md) |
-| **Calibration** | Variance head z-spread ∈ [0.90, 1.10] in ≥2/3 seeds | ✅ Replicates 2/3 seeds (seed 1337 z=0.891, 0.009 below band) | [docs/calibration-rerun-result.md](docs/calibration-rerun-result.md) |
-| **G2** | Convective predictability (P1–P4) | ⚠️ Amended — P1–P3 pass, P4 fails (quiet-weather control unavailable) | [docs/g2-result.md](docs/g2-result.md) |
-| **G3** | CNN predicts convective growth from interpolation error | ⚠️ Undecided — r=0.487, between stop (0.40) and proceed (0.60) thresholds | [docs/g3-result.md](docs/g3-result.md) |
-| **G4** | Multi-spectral channels improve G3 CNN | ❌ Incomplete — CNN arm not run | [docs/g4-result.md](docs/g4-result.md) |
+### Error on the full test sets
 
-> **Pre-registration note:** The pre-registration ([docs/h1prime-preregistration.md](docs/h1prime-preregistration.md)) was amended in commit 14818c58 on 2026-10-25 03:58 IST, before the first result file (2026-10-26), to register the compact model H4'; no H1'/H2' rule was changed.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/results/mae-summary-dark.png">
+    <img src="docs/assets/results/mae-summary-light.png" width="100%" alt="Mean absolute error. 1-minute: linear 0.190 K, Farneback 0.331 K, SatTSR 0.140 K. 10-minute: linear 1.575 K, Farneback 0.949 K, TV-L1 1.870 K, SatTSR 0.872 K">
+  </picture>
+</p>
 
-ABI Band 13 NEdT is approximately 0.1 K (inferred from other IR bands — the Band 16 fact sheet states 0.3 K = “three times the other IR bands”; Band 13 is not separately documented in the GOES-R ABI fact sheets). The model’s MAE of 0.14 K is already near that noise floor, so headroom is small; a 0.05 K mean gain can still be statistically real. The MAE-vs-linear margin (+0.05 K) was not pre-registered — the pre-registered H2-1min rule was PSNR-based (see row above). The MAE margin is an observed result only.
+| | 1-minute | 10-minute, mesoscale |
+|:---|---:|---:|
+| Test triplets | 3,273 | 356 |
+| SatTSR PSNR margin over linear | +2.59 dB | +4.62 dB |
+| SatTSR PSNR margin over Farneback | +7.51 dB | +0.75 dB |
 
-<details>
-<summary>Extended per-seed verification table</summary>
+SatTSR values are means of seeds 1337, 2024 and 7. The two test sets are not comparable with each other. At 1 minute Farneback is weaker than linear blending, so **the margin over linear is the informative one**. All metrics are in [the full set of charts](docs/results/figures.md).
 
-**H1-1min — per-seed** (source: `reports/h1_1min/test_clean_classical_1min_s{seed}.json`; s1337 recorded result only — checkpoint overwritten 2026-12-21)
+### Every seed, including the test that failed
 
-| Seed | ΔMAE vs fb (K) | ΔPSNR vs fb (dB) | ΔPSNR vs linear (dB) | Weeks won vs fb | Weeks won vs linear | Checkpoint |
-|---|---|---|---|---|---|---|
-| 1337 ⚠ | +0.1902 | +7.447 | +2.535 | 11/11 | 11/11 | overwritten 2026-12-21, unverifiable |
-| 2024 | +0.1924 | +7.582 | +2.670 | 11/11 | 11/11 | verified |
-| 7    | +0.1901 | +7.488 | +2.576 | 11/11 | 11/11 | verified |
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/results/seed-consistency-dark.png">
+    <img src="docs/assets/results/seed-consistency-light.png" width="100%" alt="SatTSR's error advantage over Farneback for each training seed with 95% intervals. The first 10-minute test crosses zero and was rejected; the new 10-minute hold-out and the 1-minute test are positive in all three seeds">
+  </picture>
+</p>
 
-**H1′ — per-seed** (source: `reports/h1prime/test_clean_classical_s{seed}.json`; 356 triplets, 10 weeks)
+| Pre-registered question | Verdict | Record |
+|:---|:---|:---|
+| Does the 10-minute model beat Farneback? (first test) | ❌ **Rejected**: 1 of 3 seeds. A later re-run traced this to a missing-data fill deviation; the verdict stands | [H1](docs/test-result.md) |
+| Do the same models beat it on a new hold-out? | ✅ 3 of 3 seeds, +0.075 to +0.079 K | [H1′](docs/h1prime-result.md) |
+| Does a 1-minute model beat Farneback? | ✅ 3 of 3 seeds, +0.19 K, 11 of 11 weeks; one checkpoint later overwritten | [H1-1min](docs/h1-1min-result.md) |
+| Does it beat linear blending on PSNR? | ✅ Mean +2.59 dB; holds on seeds 2024 and 7 alone | [H2-1min](docs/h1-1min-result.md) |
+| Does classical flow beat a learned flow network (RAFT-lite)? | ✅ +1.24 dB, and +1.05 dB on the new hold-out | [H2](docs/test-result.md), [H2′](docs/h1prime-result.md) |
+| Is a 408,560-parameter model non-inferior to the 1,126,544-parameter one? | ✅ 3 of 3 seeds | [H4′](docs/h1prime-result.md) |
 
-| Seed | ΔMAE vs fb (K) | ΔPSNR vs fb (dB) |
-|---|---|---|
-| 1337 | +0.075 | +0.727 |
-| 2024 | +0.076 | +0.753 |
-| 7    | +0.079 | +0.760 |
+### Uncertainty
 
-**Himawari sweep — per-seed** (source: `reports/himawari_multiseed/test_clean_s{seed}.json`)
+SatTSR can also predict a per-pixel standard deviation, σ. The pre-registered calibration rule was met by **2 of 3 seeds**; seed 1337 missed it (z-spread 0.891, lower limit 0.90). In the most uncertain cold-cloud pixels, seeds 2024 and 7 **underestimate** their error, so σ should not be read as a bound. See the [calibration charts](docs/results/figures.md#uncertainty).
 
-| Seed | n | ΔMAE vs fb (K) | ΔPSNR vs fb (dB) |
-|---|---|---|---|
-| 1337 | 188 | +0.0842 | +0.634 |
-| 2024 | 181 | +0.0718 | +0.515 |
-| 7    | 215 | +0.0721 | +0.536 |
+### Other sensors
 
-**G3 CNN** (source: `docs/g3-result.md`): r = 0.487 [0.459, 0.509] — between stop (0.40) and proceed (0.60) thresholds; verdict undecided.
+INSAT-3DR, confirmatory, 30-minute spacing:
 
-</details>
+| Test | Seeds 7 / 1337 / 2024 | Verdict |
+|:---|:---|:---|
+| Fine-tuned model vs Farneback, MAE margin | +0.107 / +0.123 / +0.112 K | ✅ Accepted |
+| Fine-tuned vs GOES-trained model without fine-tuning, PSNR margin | +0.403 / +0.384 / +0.404 dB | ✅ Accepted |
+| Classical flow vs RAFT-lite, PSNR margin | +0.221 / +0.107 / +0.137 dB | ✅ Accepted |
 
----
+Ten test days per seed, so intervals are indicative ([multi-seed](docs/insat-multiseed-result.md), [RAFT ablation](docs/insat-raft-multiseed-result.md)). No INSAT imagery is reproduced here.
 
-## Evaluation integrity
-
-Every number in this repository traces to a file in `reports/` or `docs/`.
-
-- **Pre-registration:** each hypothesis is committed to git before any test data is scored (`docs/h2-gap10-preregistration.md`; annotated tag `prereg-h2-gap10` stores the file SHA-256).
-- **Checkpoint audit:** every evaluation report records the SHA-256 of the checkpoint scored. H1-prime checkpoints (`clean_classical_s{seed}/best.pt`) all verify MATCH. Variance-head checkpoints (`var_s{seed}/best.pt`) all verify MATCH.
-- **s1337 1-min incident:** The seed-1337 1-minute checkpoint was overwritten at 23:59 IST on 2026-12-21. This is consistent with a 1-epoch smoke test writing to the default checkpoint folder; the cause is not proven. Results recorded in `reports/h1_1min/` for s1337 stand as recorded; they cannot be re-confirmed from the current checkpoint. All s1337 entries in the claims table carry a ⚠ marker.
-- **Frozen splits:** all test splits are frozen in SHA-256-stamped manifests. No test data was used in development.
-- **Rejected results are reported:** the H1 10-min claim was rejected and stays rejected. Negative and partial results are not removed.
-
----
-
-## Built vs reused
-
-| Component | Origin |
-|-----------|--------|
-| IFNet optical-flow interpolator | Adapted from [RIFE](https://github.com/megvii-research/ECCV2022-RIFE) (ECCV 2022) |
-| Classical baseline | OpenCV Farneback optical flow |
-| Pre-registration workflow (hypotheses before test scoring) | Applied in this project |
-| Evaluation audit + provenance tracking (`synthetic=1` flag) | Own implementation |
-| Cross-sensor pipeline (week-blocked stratified split, sensor-agnostic config) | Own implementation |
-| Variance head + NLL training + z-spread calibration rule | Own implementation |
-
----
-
-## Quickstart
-
-**Time: under 5 minutes. No data download required for the demo.**
-
-```bash
-# 1. Clone
-git clone https://github.com/ArnavJakate007/sattsr-thermal-interpolation.git
-cd sattsr-thermal-interpolation
-
-# 2. Create virtualenv and install
-python -m venv .venv
-source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
-
-# 3. Verify install
-pytest tests/ -q -m "not slow"
-
-# 4. Run synthetic demo (linear blend only; does not run the model)
-python scripts/demo_synthetic.py
-```
-
-The demo does **not** run IFNet or any other part of the SatTSR model. It linearly blends two frames of random noise, so it does not verify model inference.
-
-Expected demo output:
-```
-SatTSR synthetic demo
-========================================
-Note: model weights are NOT released.
-This demo uses a linear interpolation stand-in.
-...
-linear MAE  X.XXX K
-linear PSNR XX.XX dB
-model MAE   N/A (weights not released)
-model PSNR  N/A (weights not released)
-```
-
-**To use real data:** download GOES-19 data with `python scripts/download_goes19.py` (requires public NOAA S3 access; no account needed). INSAT-3DR requires a free [MOSDAC](https://mosdac.gov.in) account.
-
----
+A [Himawari-8 retrain](docs/himawari-sweep-result.md) was also positive against Farneback, but it is exploratory and **not** pre-registered. It and the unfinished convection studies are listed in [other studies](docs/studies.md).
 
 ## Dashboard
 
-Start the server: `uvicorn web.app:app --reload` then open http://localhost:8000.
+A FastAPI service with a React front end plays observed and synthesised frames. The screenshots show one held-out GOES-19 day, run with a variance checkpoint; the figures on screen describe that day only and are not a study result.
 
----
+<p align="center">
+  <img src="docs/assets/dashboard/overview.png" width="100%" alt="SatTSR dashboard: run summary, frame player showing a synthetic frame, and metadata panels">
+</p>
 
-## Limitations
+<p align="center">
+  <img src="docs/assets/dashboard/advantage.png" width="100%" alt="Advantage map over one synthetic frame with its legend: tiles where the model has lower error, where Farneback does, and where they are approximately equal">
+</p>
 
-- **Small test set.** 11 held-out weeks from one GOES-19 mesoscale sector. Bootstrap confidence intervals are indicative only.
-- **Active-weather sectors.** Training data is weighted toward convective scenes. Performance on clear-sky or stratiform sectors may differ.
-- **Tested cadences.** 1-minute (H1-1min), 10-minute (H1, H1′, Himawari) and 30-minute (INSAT-3DR). H1, on the 10-minute test split, was rejected. Densifying a 10-minute sequence to 1-minute resolution (9 consecutive predictions) has not been tested end-to-end.
-- **Model weights unreleased.** Checkpoints are available locally but not yet published to a GitHub Release. See [Model Weights](#model-weights) for SHA-256 hashes.
-- **Single band.** Band 13 (10.3 µm) only. Other thermal-IR bands were not evaluated.
+**The advantage map** compares each 32-pixel tile with the held-out observation. Green hatching: SatTSR has the lower error. Purple hatching: Farneback does. Dots: equal within ±0.05 K. It describes one frame and is not a significance test.
 
----
+Features: playback at original or interpolated cadence; error, advantage, uncertainty and flow overlays; pixel inspection; NetCDF, SVG and PNG export. Start it with `uvicorn web.app:app`, open http://localhost:8000 and enter the dashboard from the landing page.
+
+## How it works
+
+| Stage | What happens |
+|:---|:---|
+| **Input** | Two brightness-temperature frames of the same scene, and the target time between them |
+| **Motion** | Classical Farneback optical flow gives a first estimate of where clouds moved |
+| **Correction** | A small network (IFNet) refines the motion and blends the two warped frames; RefineNet adds a bounded correction |
+| **Output** | One frame at that time, written to NetCDF with `synthetic=1`; optionally a per-pixel uncertainty |
+| **Sensors** | One model per sensor domain: trained on GOES-19, fine-tuned for INSAT-3DR, retrained for Himawari-8 |
 
 <details>
-<summary>Repo layout</summary>
+<summary><b>System architecture</b></summary>
 
-```
-sattsr-thermal-interpolation/
-├── src/sattsr/          # Core Python library (import name: sattsr)
-│   ├── models/          #   IFNet interpolator, flow networks
-│   ├── data/            #   dataset, triplets, splits, normalisation
-│   ├── train/           #   training loop, checkpointing
-│   ├── eval/            #   metrics, baselines, benchmark
-│   ├── infer/           #   inference pipeline, export
-│   ├── io/              #   GOES-19 / Himawari-8 / INSAT-3DR readers
-│   ├── cli.py           #   `sattsr` CLI entry-point
-│   └── config.py        #   Pydantic config schema
-│
-├── configs/             # Named experiment configs (YAML)
-├── scripts/             # Active training, evaluation, data scripts
-├── experiments/
-│   └── archive/scripts/ # One-off scripts no longer in active use
-│
-├── web/
-│   ├── app.py           # FastAPI application
-│   ├── frontend/        # React/TypeScript source
-│   └── static/          # Pre-built frontend (served by FastAPI)
-│
-├── tests/               # pytest suite
-├── docs/                # Pre-registration docs, result reports, figures
-└── research_notes/      # Literature notes
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/system-architecture-dark.svg">
+    <img src="docs/assets/system-architecture-light.svg" width="100%" alt="System diagram: sensor readers build a frame cache; training and evaluation read it; inference writes flagged NetCDF products served by FastAPI to a React dashboard">
+  </picture>
+</p>
+
+Sensor-specific readers regrid each scan to a common grid and cache it in kelvin. Training and evaluation read the cache. Inference fills missing pixels, tiles the field, runs the model and writes a product that the dashboard serves.
 
 </details>
 
 <details>
-<summary>Full command reference</summary>
+<summary><b>Model architecture</b></summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/model-architecture-dark.svg">
+    <img src="docs/assets/model-architecture-light.svg" width="720" alt="Model diagram: Farneback flow is scaled to the target time, refined by three IFBlocks, the two warped frames are fused by a mask, and RefineNet adds a residual; an optional head predicts variance">
+  </picture>
+</p>
+
+- **Optical flow.** Farneback flow is computed in both directions and scaled to the target time. A learned RAFT-lite variant was tested and did worse. The configuration default is `raft`; the headline experiments set `classical`.
+- **IFNet.** Three blocks, coarse to fine, correct the flow and a blending mask.
+- **RefineNet.** A two-level U-Net adds a residual limited to ±0.5 of the normalised range.
+- **Variance head (optional).** A small extra branch, present only in variance checkpoints.
+
+</details>
+
+## Installation and quickstart
+
+```bash
+git clone https://github.com/ArnavJakate007/sattsr-thermal-interpolation.git
+cd sattsr-thermal-interpolation
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+```
+
+**The trained weights are not released**, so none of these commands runs the model. Their recorded SHA-256 hashes are in [reproducibility](docs/reproducibility.md#checkpoint-hashes).
 
 | Task | Command |
-|------|---------|
-| Install (dev) | `pip install -e ".[dev]"` |
-| Install (download extras) | `pip install -e ".[dev,download]"` |
-| Fast tests | `pytest tests/ -q -m "not slow"` |
-| Full test suite | `pytest tests/ -q` |
-| Lint | `ruff check .` |
-| Format check | `ruff format --check .` |
-| Synthetic demo (linear blend, not the model) | `python scripts/demo_synthetic.py` |
-| Generate README figures | `python scripts/make_readme_figures.py` |
-| Train (1-min arms) | `python scripts/train_1min.py --seed 1337 --device cuda` |
-| Evaluate H1′ | `python scripts/evaluate_h1prime.py` |
-| Freeze 1-min split | `python scripts/freeze_1min_split.py` |
-| Calibration eval | `python scripts/calibration_eval.py` |
-| Start API server | `uvicorn web.app:app --reload` |
-| Frontend dev server | `cd web/frontend && npm run dev` |
-| Frontend production build | `cd web/frontend && npm run build` |
+|:---|:---|
+| Run the tests | `pytest tests/ -q -m "not slow"` |
+| Redraw the result charts from public data | `python scripts/make_result_charts.py` |
+| Smoke-test the pipeline (linear blend of random noise) | `python scripts/demo_synthetic.py` |
+| Install download extras | `pip install -e ".[dev,download]"` |
+| Download GOES-19 data | `python scripts/download_goes19.py` |
 
-</details>
+The full command list is in [docs/commands.md](docs/commands.md).
 
-<details>
-<summary>Glossary</summary>
+## Technology stack
 
-| Term | Definition |
-|------|-----------|
-| **H1** | Original hypothesis: model trained on 10-min data beats Farneback on the 10-min test split. Rejected (1/3 seeds). A post-hoc diagnostic traced the failing seeds to a missing-data fill deviation ([docs/test-result.md](docs/test-result.md)). |
-| **H1′ (H1-prime)** | Replication of H1 on a mesoscale hold-out at 10-min cadence (not 1-min). Accepted 3/3 seeds. |
-| **H1-1min** | New hypothesis: model trained and tested at 1-min cadence. Recorded result for 3 seeds; 2 seeds (s2024, s7) re-verifiable against recorded checkpoint hashes; seed-1337 checkpoint later overwritten. |
-| **G2–G4** | Downstream and generalisation experiments. G2: convective predictability (amended). G3: CNN growth prediction (undecided). G4: multi-spectral input (incomplete). |
-| **z-spread** | Standard deviation of standardised errors (error / predicted σ). A well-calibrated model gives z-spread ≈ 1.0; accepted range is [0.90, 1.10]. |
-| **Sdot** | Rate of change of convective area in a mesoscale sector. Used in G2/G3 predictability experiments. |
-| **rho≥1** | Triplets where the convective growth rate exceeds 1 (fast-growing cells). The hardest subset for interpolation. |
-| **IFNet** | Coarse-to-fine optical-flow interpolator (RIFE-style), adapted for single-channel thermal imagery. |
-| **synthetic=1** | Provenance flag written into every output NetCDF by the inference pipeline. Marks the frame as model-generated, not a real observation. |
+| Layer | Tools |
+|:---|:---|
+| Model and training | Python 3.11+, PyTorch |
+| Scientific data | NumPy, SciPy, pandas, xarray, netCDF4, pyproj, OpenCV, scikit-image |
+| Command line and config | Typer, Pydantic, YAML |
+| Service | FastAPI, Uvicorn |
+| Front end | React, TypeScript, Vite, D3, Chart.js, Leaflet |
+| Quality | pytest, Ruff, Vitest, GitHub Actions |
 
-</details>
+## Repository structure
 
-<details>
-<summary>Data sources</summary>
+```text
+src/sattsr/     models, data, training, losses, evaluation, inference, sensor readers
+configs/        named experiment configurations
+scripts/        data download, training, evaluation and figure generators
+experiments/    frozen split manifests and study records
+web/            FastAPI app, React source (frontend/) and the built front end (static/)
+tests/          pytest suite
+docs/           pre-registrations, results, paper, figures and assets
+```
 
-| Sensor | Cadence | Region | Used for |
-|--------|---------|--------|----------|
-| GOES-19 Band 13 (10.3 µm) | 10 min / 1 min | Americas | Training & primary evaluation |
-| Himawari-8 Band 13 | 10 min | Asia-Pacific | Exploratory replication (retrained from scratch; not pre-registered) |
-| INSAT-3DR TIR1 | 30 min | Indian Ocean | Fine-tuning & case studies |
+## Limitations and future work
 
-</details>
+**Limitations**
 
----
+- **Not independently reproducible.** The published summaries make the numbers traceable, but model errors cannot be recomputed from this repository ([reproducibility](docs/reproducibility.md)).
+- **One checkpoint is unverifiable.** The 1-minute seed-1337 file was overwritten after scoring.
+- **Narrow data.** GOES-19 mesoscale scenes, weighted towards active weather; one thermal band; 8 to 11 test weeks, so intervals are indicative.
+- **Missing regimes.** The 1-minute test set has no cyclonic scenes, only 50 growing-cooling cases and no vigorous ones. The 10-minute mesoscale set has neither growing nor vigorous cases.
+- **Small absolute gains.** 0.05 K over linear at 1 minute; about 0.08 K over Farneback at 10 minutes.
+- **Untested uses.** Densifying a 10-minute sequence to 1-minute resolution (nine frames per gap) has not been validated.
+- **Not operational.** No forecasting or warning value is claimed or tested.
 
-## Model weights
+**Future work**
 
-Trained checkpoints are **not yet released**. To release: upload each `best.pt` to a [GitHub Release](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository) and record its SHA-256.
+- Release weights with their recorded hashes.
+- Test on scenes with rapid convective growth and on more sectors.
+- Validate multi-frame densification.
+- Complete the registered or unfinished studies.
 
-Pre-release SHA-256 hashes (from evaluation reports):
+## Documentation and references
 
-| Checkpoint | Recorded SHA-256 | Current file SHA-256 |
-|-----------|-----------------|---------------------|
-| `paper_classical_1min_s1337/best.pt` | `2a99e26d…` | `1dbf7e9e…` ⚠ overwritten 2026-12-21 |
-| `paper_classical_1min_s2024/best.pt` | `c3f04552…` | matches |
-| `paper_classical_1min_s7/best.pt` | `05568a77…` | matches |
-| `paper_himawari_s1337/best.pt` | `47349c7f…` | — |
-| `paper_himawari_s2024/best.pt` | `1b574091…` | — |
-| `paper_himawari_s7/best.pt` | `822c3a55…` | — |
-| `clean_classical_s1337/best.pt` | `f5c115b1…` | matches |
-| `clean_classical_s2024/best.pt` | `470fc73c…` | matches |
-| `clean_classical_s7/best.pt` | `c77f321f…` | matches |
-| `insat_multiseed_s1337/best.pt` | `8a7ad289…` | matches |
-| `insat_multiseed_s2024/best.pt` | `bc5fce25…` | matches |
-| `insat_multiseed_s7/best.pt` | `9015b0e1…` | matches |
+| Topic | Where |
+|:---|:---|
+| Result summaries and how they were calculated | [docs/results/](docs/results/README.md) |
+| All result charts | [docs/results/figures.md](docs/results/figures.md) |
+| Exploratory and unfinished studies | [docs/studies.md](docs/studies.md) |
+| Checkpoint hashes, verification levels, data terms | [docs/reproducibility.md](docs/reproducibility.md) |
+| Glossary | [docs/glossary.md](docs/glossary.md) |
+| Commands | [docs/commands.md](docs/commands.md) |
+| Other result records | [calibration](docs/calibration-rerun-result.md) · [TV-L1](docs/tvl1-baseline-result.md) |
+| Claims audit | [docs/claims-audit.md](docs/claims-audit.md) |
+| Paper draft | [docs/paper/](docs/paper/) |
+| Contributing | [CONTRIBUTING.md](CONTRIBUTING.md): register a hypothesis in `docs/` before scoring test data |
 
----
+**Built and reused.** IFNet is adapted from [RIFE](https://github.com/megvii-research/ECCV2022-RIFE) (ECCV 2022); the classical baseline is OpenCV's Farneback flow. The sensor pipeline, frozen splits, pre-registration workflow, provenance flag, variance head and dashboard are this project's work.
 
-## Contributing
+**Data.** GOES-19: [NOAA GOES-R](https://www.goes-r.gov/). Himawari-8: Japan Meteorological Agency. INSAT-3DR product `3RIMG_L1C_ASIA_MER`, DOI `10.19038/SAC/10/3RIMG_L1C_ASIA_MER`; Data Source MOSDAC/SAC/ISRO, https://mosdac.gov.in. Each product is subject to its agency's terms.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). New hypotheses must be pre-registered in `docs/` before any test data is scored.
-
-## Authors
-
-Arnav Jakate
-
-## Contact
-
-Arnav Jakate — [@ArnavJakate007](https://github.com/ArnavJakate007) — [github.com/ArnavJakate007/sattsr-thermal-interpolation](https://github.com/ArnavJakate007/sattsr-thermal-interpolation)
-
-## Acknowledgments
-
-- [RIFE / IFNet](https://github.com/megvii-research/ECCV2022-RIFE) — optical-flow interpolation architecture adapted here
-- [NOAA / GOES-R Series](https://www.goes-r.gov/) — open GOES-19 data
-- [MOSDAC / ISRO SAC](https://mosdac.gov.in) — INSAT-3DR/3DS data
-
-Satellite data products are subject to their respective agency terms.
+**Author.** Arnav Jakate, [@ArnavJakate007](https://github.com/ArnavJakate007). No license has been chosen for this repository yet.
