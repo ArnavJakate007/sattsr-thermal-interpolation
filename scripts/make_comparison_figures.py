@@ -1,5 +1,10 @@
 """Draw the README reconstruction figures from held-out GOES-19 frames.
 
+The README shows a zoomed crop of the median case (in a light and a dark version);
+the full comparison grids are linked from it. Every satellite image uses the
+dashboard's infrared scale. The crop is not chosen by eye: it is the window where
+linear blending has its largest mean error.
+
 Needs the checkpoints and the frame cache, neither of which is public. The samples
 are not chosen by eye: for each study the triplets are ordered by SatTSR's recorded
 per-sample MAE (ties: earlier timestamp) and the nearest-rank median and 90th
@@ -27,7 +32,6 @@ from figure_style import (
     ASSETS,
     FARNEBACK,
     MUTED,
-    ORANGE,
     RESULTS,
     ROOT,
     SATTSR,
@@ -36,7 +40,8 @@ from figure_style import (
     apply_style,
     save,
 )
-from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.colors import LinearSegmentedColormap, ListedColormap
+from matplotlib.patches import Rectangle
 
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -48,11 +53,14 @@ from sattsr.eval.baselines import farneback_warp, linear_blend  # noqa: E402
 from sattsr.infer.recursive import _predict  # noqa: E402
 from sattsr.models.interpolator import build_model  # noqa: E402
 from sattsr.train.checkpoint import load_checkpoint  # noqa: E402
+from sattsr.viz.colormap import bt_to_rgb  # noqa: E402
 
 QUANTILES = ((0.5, "median"), (0.9, "90th percentile"))
 MISSING = "#B04FC4"
 DIFF = LinearSegmentedColormap.from_list("diff", [FARNEBACK, "#2B3A49", SATTSR])
-BT = plt.get_cmap("gray_r").with_extremes(bad=MISSING)
+BT_RANGE = (180.0, 310.0)
+BT = ListedColormap(bt_to_rgb(np.linspace(*BT_RANGE, 1024))[:, :] / 255).with_extremes(bad=MISSING)
+CROP = 72  # pixels on a side, of the 210-pixel mesoscale field
 ERR = plt.get_cmap("magma").with_extremes(bad=MISSING)
 
 
@@ -176,10 +184,7 @@ def comparison(filename: str, heading: str, table: str, source: str, checkpoint:
     ]
     stacked = np.concatenate([e[np.isfinite(e)] for e in errors])
     err_max = float(np.ceil(np.percentile(stacked, 99) * 10) / 10)
-    temps = np.concatenate(
-        [case["result"]["truth"][np.isfinite(case["result"]["truth"])] for case in cases]
-    )
-    lo, hi = float(np.floor(temps.min())), float(np.ceil(temps.max()))
+    lo, hi = BT_RANGE
 
     # Fixed positions in inches: (left, top) measured from the top-left corner.
     width, height = 10.4, 9.75
@@ -213,7 +218,7 @@ def comparison(filename: str, heading: str, table: str, source: str, checkpoint:
             (result["i2"], f"input {t2:%H:%M:%S}", TEXT),
             (result["truth"], "observed middle", TEXT),
             (result["frames"]["linear"], "linear", MUTED),
-            (result["frames"]["farneback"], "Farneback", ORANGE),
+            (result["frames"]["farneback"], "Farneback", FARNEBACK),
             (result["frames"]["model"], "SatTSR (synthetic)", TEAL),
         )
         for col, (image, title, colour) in enumerate(top_row):
@@ -242,7 +247,7 @@ def comparison(filename: str, heading: str, table: str, source: str, checkpoint:
             )
 
     for col, mappable, label, extend in (
-        (0, bt, "brightness temperature (K)  ·  white = colder", "neither"),
+        (0, bt, "brightness temperature (K)  ·  dashboard infrared scale", "neither"),
         (3, err, "absolute error (K)  ·  one scale for every error panel", "max"),
     ):
         ax = place(col, 9.2, w=3 * size + 2 * gap, h=0.14)
@@ -299,8 +304,7 @@ def uncertainty_cases(device) -> None:
         sigma = np.sqrt(result["variance"])
         err = error(sat, truth)
         top = float(np.ceil(max(np.nanpercentile(sigma, 99), np.nanpercentile(err, 99))))
-        lo = float(np.floor(np.nanmin(truth)))
-        hi = float(np.ceil(np.nanmax(truth)))
+        lo, hi = BT_RANGE
         panel(
             row[0],
             truth,
@@ -356,12 +360,108 @@ def uncertainty_cases(device) -> None:
     )
 
 
+def worst_window(err: np.ndarray, size: int) -> tuple[int, int]:
+    """Top-left corner of the size x size window with the largest mean error.
+
+    Windows with any missing pixel are skipped.
+    """
+    views = np.lib.stride_tricks.sliding_window_view(err, (size, size))
+    score = views.mean(axis=(2, 3))  # NaN wherever the window has a missing pixel
+    return tuple(int(v) for v in np.unravel_index(np.nanargmax(score), score.shape))
+
+
+def crop_figure(device) -> None:
+    """The README's zoomed crop of the H1' median case, light and dark."""
+    model, cfg, digest = load_model("clean_classical_s1337", device)
+    case = select("h1prime__test_clean_classical_s1337")[0]
+    result = reconstruct(case, "mesoscale", model, cfg, device)
+    truth, frames = result["truth"], result["frames"]
+    top, left = worst_window(error(frames["linear"], truth), CROP)
+    window = (slice(top, top + CROP), slice(left, left + CROP))
+    errs = {n: error(f, truth)[window] for n, f in frames.items()}
+    err_max = float(np.ceil(np.percentile(np.concatenate([e.ravel() for e in errs.values()]), 98)))
+    crop_mae = {n: float(e.mean()) for n, e in errs.items()}
+
+    for theme in ("light", "dark"):
+        colours = apply_style(theme)
+        # 8.23 in wide at 200 dpi: shown on GitHub at half size, so 10 pt reads as 14 px.
+        fig, axes = plt.subplots(2, 4, figsize=(8.23, 4.3), layout="constrained")
+        fig.get_layout_engine().set(w_pad=0.03, h_pad=0.03, wspace=0.02, hspace=0.04)
+        columns = (
+            ("observed", truth, colours["text"]),
+            ("linear", frames["linear"], colours["text"]),
+            ("Farneback", frames["farneback"], colours["farneback"]),
+            ("SatTSR (synthetic)", frames["model"], colours["sattsr"]),
+        )
+        for ax, (title, image, colour) in zip(axes[0], columns, strict=True):
+            bt = panel(ax, image[window], title, colour=colour, cmap=BT, vmin=180, vmax=310)
+            ax.title.set_fontsize(11)
+
+        # Bottom left: the whole field, with the crop outlined.
+        panel(
+            axes[1][0],
+            truth,
+            "where the crop is",
+            colour=colours["text"],
+            cmap=BT,
+            vmin=180,
+            vmax=310,
+        )
+        axes[1][0].add_patch(Rectangle((left, top), CROP, CROP, fill=False, lw=2.5, ec="#FF2BD6"))
+        for ax, name in zip(axes[1][1:], ("linear", "farneback", "model"), strict=True):
+            drawn = panel(
+                ax,
+                errs[name],
+                f"error {crop_mae[name]:.2f} K",
+                colour=colours["text"],
+                cmap=ERR,
+                vmin=0,
+                vmax=err_max,
+            )
+        for ax in axes[1]:
+            ax.title.set_fontsize(10.5)
+
+        for mappable, row, label, extend in (
+            (bt, axes[0], "brightness temperature (K)", "neither"),
+            (drawn, axes[1], "absolute error (K)", "max"),
+        ):
+            bar = fig.colorbar(mappable, ax=row, shrink=0.9, aspect=14, pad=0.012, extend=extend)
+            bar.set_label(label.replace(" (", "\n("), fontsize=8.5, color=colours["muted"])
+            bar.ax.tick_params(labelsize=8.5)
+            bar.outline.set_visible(False)
+        save(fig, f"crop-median-{theme}.png", dpi=200)
+    apply_style()
+
+    path = ASSETS / "crop-median.json"
+    path.write_text(
+        json.dumps(
+            {
+                "script": "scripts/make_comparison_figures.py",
+                "git_commit": git_commit(),
+                "checkpoint_sha256": digest,
+                "case": {"target_time": case["timestamp"], "k": case["k"], "n": case["n"]},
+                "crop_rule": "window with the largest mean linear-blend error",
+                "crop_top_left_size": [top, left, CROP],
+                "full_field_mae_k": {k: round(v, 6) for k, v in result["mae"].items()},
+                "crop_mae_k": {k: round(v, 6) for k, v in crop_mae.items()},
+                "error_scale_max_k": err_max,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    print(json.dumps({"crop": crop_mae, "full": result["mae"]}))
+
+
 def main() -> None:
     argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     ).parse_args()
     apply_style()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    crop_figure(device)
     comparison(
         "reconstruction-comparison.png",
         "Held-out GOES-19, 10-minute spacing (H1′): inputs 20 minutes apart",

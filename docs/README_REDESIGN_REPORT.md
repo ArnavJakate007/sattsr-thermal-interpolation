@@ -8,10 +8,10 @@ Date: 2026-12-24. Scope: documentation and visuals only. Nothing under `src/`, `
 
 **Created:**
 
-- `docs/assets/`: hero, diagrams, badge strip, comparison figures, result charts, dashboard screenshots and provenance files
+- `docs/assets/`: animation, diagrams, comparison figures, result charts, dashboard screenshots and provenance files
 - `docs/results/`: result summaries and per-sample tables exported from the recorded reports
-- `docs/reproducibility.md`, `docs/glossary.md`, `docs/commands.md`, this report
-- `scripts/`: `export_result_summaries.py`, `figure_style.py`, `make_comparison_figures.py`, `make_diagrams.py`, `make_hero.py`, `make_result_charts.py`, `capture_dashboard.mjs`
+- `docs/studies.md`, `docs/reproducibility.md`, `docs/glossary.md`, `docs/commands.md`, this report
+- `scripts/`: `export_result_summaries.py`, `figure_style.py`, `make_comparison_figures.py`, `make_diagrams.py`, `make_loop.py`, `make_result_charts.py`, `capture_dashboard.mjs`
 
 Detail that left the README (per-seed tables, checkpoint hashes, integrity notes, glossary, command list) is in the documents above. The older figures in `docs/figures/` are kept but no longer shown in the README.
 
@@ -21,14 +21,14 @@ Paths are relative to `docs/assets/`.
 
 | Figure | Source | Redrawn from a clone? |
 |---|---|---|
-| `hero-sattsr.png` | GOES-19 frames of the H1′ median case, `clean_classical_s1337`, one NOAA full-disk file (name and SHA-256 in `hero-sattsr.json`) | No: needs weights |
-| `problem-observation-gap.svg` | Conceptual, labelled as not satellite data | Yes |
-| `system-architecture.svg`, `model-architecture.svg` | The source code | Yes |
+| `loop-cadence.gif` | GOES-19 frame cache, `clean_classical_s1337`; window centred on the H1′ median case (`loop-cadence.json`) | No: needs weights |
+| `crop-median-light.png`, `-dark.png` | The H1′ median case; the window where linear blending has its largest error (`crop-median.json`) | No |
+| `system-architecture-*.svg`, `model-architecture-*.svg` | The source code | Yes |
 | `reconstruction-comparison.png`, `-1min.png` | GOES-19 frame cache and checkpoints; cases chosen from `docs/results/samples/` | No |
-| `results/model-comparison.png`, `seed-consistency.png`, `performance-improvement.png` | `docs/results/` | Yes |
+| `results/mae-summary-*.png`, `seed-consistency-*.png`, `model-comparison.png`, `performance-improvement.png` | `docs/results/` | Yes |
 | `results/uncertainty-calibration.png` | `docs/results/calibration/` | Yes |
 | `results/uncertainty-cases.png` | GOES-19 frame cache, `var_s1337` | No |
-| `dashboard/*.png` | Screenshots of the local app showing a GOES-19 run for 2026-01-15, made with `var_s1337` | No |
+| `dashboard/overview.png`, `advantage.png` | Screenshots of the local app showing a GOES-19 run for 2026-01-15, made with `var_s1337` | No |
 
 The comparison cases are the nearest-rank median and 90th percentile of SatTSR's per-sample error. The generator stops if a redrawn case differs from the recorded error by more than 0.001 K.
 
@@ -70,3 +70,13 @@ The first fresh-clone test run failed: four of the new scripts had no `--help`, 
 - The exporter and the model-output generators need reports, caches or weights that are not published.
 - `docs/claims-audit.md` was not re-run against the new README wording.
 - Still open, outside this change: the `/dashboard` address returns 404, no license is chosen, and weights are not released.
+
+## Second pass, 2026-12-28
+
+A visual review found the figures unreadable at GitHub's display width and no moving image. Changes:
+
+- Added the cadence animation in place of the composed hero image, and a zoomed crop in place of the full comparison grid. The grids are linked.
+- All satellite imagery now uses the dashboard's infrared scale. Orange means Farneback only.
+- The README keeps two charts, each with a light and a dark version. The rest moved to `docs/results/figures.md`, and the exploratory studies to `docs/studies.md`.
+- Two dashboard screenshots instead of five; the advantage map is shown with the app's legend.
+- Results come before the architecture, which is now collapsed. The observation-gap schematic and the badge strip were removed.

@@ -29,7 +29,7 @@ Run from the repository root.
 | Evaluate H1′ | `python scripts/evaluate_h1prime.py` | frame cache, checkpoints |
 | Calibration evaluation | `python scripts/calibration_eval.py` | frame cache, checkpoints |
 | Comparison figures | `python scripts/make_comparison_figures.py` | frame cache, checkpoints |
-| Hero image | `python scripts/make_hero.py` | frame cache; downloads one full-disk file from NOAA |
+| README animation | `python scripts/make_loop.py` | frame cache and weights |
 | Export result summaries | `python scripts/export_result_summaries.py` | evaluation reports, frame cache |
 | Dashboard screenshots | `node scripts/capture_dashboard.mjs <run-id> [port]` | a running server with that run, Chrome |
 

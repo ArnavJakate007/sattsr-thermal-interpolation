@@ -33,13 +33,17 @@ if (!chrome) throw new Error("set CHROME to a Chrome or Chromium executable");
 const WIDTH = 1440;
 const HEIGHT = 900;
 // name, tab, frame number (1-based; even numbers are synthetic), buttons to press,
-// and optionally an element to crop to.
+// and optionally a taller viewport, an element the shot ends under, or elements whose
+// joint box the shot is cut to.
 const SHOTS = [
-  { name: "overview", tab: "metrics", frame: 12, clicks: [] },
-  { name: "satellite-view", tab: "metrics", frame: 12, clicks: ["Focus"] },
-  { name: "comparison", tab: "error", frame: 12, clicks: ["Focus", "Advantage"] },
-  { name: "confidence", tab: "confidence", frame: 12, clicks: ["Focus", "σ"] },
-  { name: "metrics", tab: "metrics", frame: 12, clicks: [], crop: "#panel-metrics" },
+  { name: "overview", tab: "metrics", frame: 12, clicks: [], height: 1300, endAt: ".player__controls" },
+  {
+    name: "advantage",
+    tab: "error",
+    frame: 12,
+    clicks: ["Focus", "Advantage"],
+    crop: [".player__stage", ".adv-legend"],
+  },
 ];
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -95,14 +99,13 @@ try {
 
   await send("Page.enable");
   await send("Runtime.enable");
-  await send("Emulation.setDeviceMetricsOverride", {
-    width: WIDTH,
-    height: HEIGHT,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-
   for (const shot of SHOTS) {
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: WIDTH,
+      height: shot.height ?? HEIGHT,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
     // A blank page in between, so each shot starts from a fresh application load.
     await send("Page.navigate", { url: "about:blank" });
     await send("Page.navigate", {
@@ -123,15 +126,38 @@ try {
        [...document.images].some((i) => /insat|observed-0|synthetic-0|recon|frame-a/i.test(i.src))`,
     );
     if (insat) throw new Error(`${shot.name}: the page mentions or shows INSAT; not saved`);
+    // Side panels fetch their own data; do not photograph their placeholders.
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if (!(await evaluate(`/Loading(\\.\\.\\.|…)/.test(document.body.innerText)`))) break;
+      if (attempt === 39) throw new Error(`${shot.name}: still loading after 20 s`);
+      await sleep(500);
+    }
     const options = { format: "png" };
+    if (shot.endAt) {
+      const bottom = await evaluate(
+        `document.querySelector(${JSON.stringify(shot.endAt)}).getBoundingClientRect().bottom + scrollY`,
+      );
+      options.clip = { x: 0, y: 0, width: WIDTH, height: bottom + 8, scale: 1 };
+      options.captureBeyondViewport = true;
+    }
     if (shot.crop) {
       const box = await evaluate(
-        `(() => { const r = document.querySelector(${JSON.stringify(shot.crop)})
-           .getBoundingClientRect(); return { x: r.left, y: r.top + scrollY,
-           width: r.width, height: r.height }; })()`,
+        `(() => { const found = ${JSON.stringify(shot.crop)}.map((q) => document.querySelector(q));
+           if (found.some((e) => !e)) return null;
+           const r = found.map((e) => e.getBoundingClientRect());
+           const x = Math.min(...r.map((b) => b.left)), y = Math.min(...r.map((b) => b.top));
+           return { x, y: y + scrollY, width: Math.max(...r.map((b) => b.right)) - x,
+             height: Math.max(...r.map((b) => b.bottom)) - y }; })()`,
       );
-      // 70px above the panel keeps its tab bar in the picture.
-      options.clip = { ...box, y: box.y - 70, height: box.height + 90, scale: 1 };
+      if (!box) throw new Error(`${shot.name}: nothing matches ${shot.crop}`);
+      const pad = 12;
+      options.clip = {
+        x: box.x - pad,
+        y: box.y - pad,
+        width: box.width + 2 * pad,
+        height: box.height + 2 * pad,
+        scale: 1,
+      };
       options.captureBeyondViewport = true;
     }
     const { data } = await send("Page.captureScreenshot", options);

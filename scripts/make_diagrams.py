@@ -1,4 +1,6 @@
-"""Write the README diagrams and badge strip as self-contained SVG files.
+"""Write the README architecture diagrams as self-contained SVG files.
+
+Each is written twice, for GitHub's light and dark themes.
 
 The content follows the code: src/sattsr/models/ (model), src/sattsr/infer/,
 src/sattsr/eval/ and web/app.py (system). The parameter counts are those of the
@@ -14,9 +16,20 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 ASSETS = Path(__file__).resolve().parents[1] / "docs" / "assets"
-BG, PANEL, TEAL, ORANGE = "#101D2B", "#183D52", "#43C4C1", "#F0A65B"
-TEXT, MUTED, LINE = "#E7EDF2", "#8FA5B5", "#3A5A72"
+THEMES = {
+    "light": ("#F6F8FA", "#FFFFFF", "#00746F", "#1F2328", "#59636E", "#AFB8C1"),
+    "dark": ("#101D2B", "#183D52", "#43C4C1", "#E7EDF2", "#8FA5B5", "#3A5A72"),
+}
+BG, PANEL, TEAL, TEXT, MUTED, LINE = THEMES["dark"]
+THEME = "dark"
 WIDTH = 720
+
+
+def use(theme: str) -> None:
+    """Switch the colours that the drawing functions read."""
+    global BG, PANEL, TEAL, TEXT, MUTED, LINE, THEME
+    BG, PANEL, TEAL, TEXT, MUTED, LINE = THEMES[theme]
+    THEME = theme
 
 
 class Svg:
@@ -33,36 +46,40 @@ class Svg:
                 f'<marker id="a{name}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" '
                 f'markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" '
                 f'fill="{colour}"/></marker>'
-                for name, colour in (("m", MUTED), ("t", TEAL), ("o", ORANGE))
+                for name, colour in (("m", MUTED), ("t", TEAL))
             )
             + "</defs>",
             f'<rect width="{WIDTH}" height="{height}" rx="10" fill="{BG}"/>',
         ]
 
-    def rect(self, x, y, w, h, *, fill=PANEL, stroke=LINE, dashed=False, width=1.5) -> None:
+    def rect(self, x, y, w, h, *, fill=None, stroke=None, dashed=False, width=1.5) -> None:
+        fill, stroke = fill or PANEL, stroke or LINE
         dash = ' stroke-dasharray="7 5"' if dashed else ""
         self.parts.append(
             f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="6" fill="{fill}" '
             f'stroke="{stroke}" stroke-width="{width}"{dash}/>'
         )
 
-    def text(self, x, y, value, *, size=17, colour=TEXT, anchor="middle", bold=False) -> None:
+    def text(self, x, y, value, *, size=17, colour=None, anchor="middle", bold=False) -> None:
+        colour = colour or TEXT
         weight = ' font-weight="700"' if bold else ""
         self.parts.append(
             f'<text x="{x}" y="{y}" font-size="{size}" fill="{colour}" '
             f'text-anchor="{anchor}"{weight}>{escape(value)}</text>'
         )
 
-    def node(self, x, y, w, h, title, *lines, stroke=LINE, dashed=False, title_colour=TEXT):
+    def node(self, x, y, w, h, title, *lines, stroke=None, dashed=False, title_colour=None):
         self.rect(x, y, w, h, stroke=stroke, dashed=dashed)
+        title_colour = title_colour or TEXT
         middle = x + w / 2
         top = y + h / 2 - (len(lines) * 21) / 2 + 6
         self.text(middle, top, title, size=18, bold=True, colour=title_colour)
         for index, line in enumerate(lines, 1):
             self.text(middle, top + index * 22, line, size=15, colour=MUTED)
 
-    def arrow(self, *points, colour=MUTED, dashed=False) -> None:
-        marker = {MUTED: "m", TEAL: "t", ORANGE: "o"}[colour]
+    def arrow(self, *points, colour=None, dashed=False) -> None:
+        colour = colour or MUTED
+        marker = {MUTED: "m", TEAL: "t"}[colour]
         dash = ' stroke-dasharray="7 5"' if dashed else ""
         path = "M" + " L".join(f"{x} {y}" for x, y in points)
         self.parts.append(
@@ -70,60 +87,12 @@ class Svg:
             f'marker-end="url(#a{marker})"/>'
         )
 
-    def circle(self, x, y, r, *, fill, opacity=1.0) -> None:
-        self.parts.append(f'<circle cx="{x}" cy="{y}" r="{r}" fill="{fill}" opacity="{opacity}"/>')
-
-    def save(self, name: str) -> None:
+    def save(self, stem: str) -> None:
+        name = f"{stem}-{THEME}.svg"
         path = ASSETS / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join([*self.parts, "</svg>"]) + "\n", encoding="utf-8", newline="\n")
         print(f"wrote {name}")
-
-
-def observation_gap() -> None:
-    svg = Svg(
-        470,
-        "Conceptual timeline of the temporal observation gap",
-        "A satellite observes a scene at two times. Nothing is observed in between. SatTSR "
-        "synthesises the middle frame from the two observations and flags it as synthetic.",
-    )
-
-    def frame(x, y, cloud_x, *, stroke, dashed=False, fill=PANEL):
-        svg.rect(x, y, 150, 110, stroke=stroke, dashed=dashed, fill=fill, width=2.5)
-        svg.circle(x + cloud_x, y + 58, 24, fill=TEXT, opacity=0.85)
-        svg.circle(x + cloud_x + 22, y + 66, 17, fill=TEXT, opacity=0.65)
-
-    svg.text(
-        24, 34, "Conceptual schematic, not satellite data", size=15, colour=ORANGE, anchor="start"
-    )
-    svg.text(24, 68, "What the satellite gives", size=20, bold=True, anchor="start")
-    frame(40, 86, 40, stroke=MUTED)
-    frame(530, 86, 85, stroke=MUTED)
-    svg.rect(285, 86, 150, 110, fill=BG, stroke=ORANGE, dashed=True, width=2)
-    svg.text(360, 136, "not", size=18, colour=ORANGE, bold=True)
-    svg.text(360, 160, "observed", size=18, colour=ORANGE, bold=True)
-    svg.arrow((198, 141), (277, 141), dashed=True)
-    svg.arrow((443, 141), (522, 141), dashed=True)
-    for x, label in ((115, "scan at t − Δ"), (360, "t"), (605, "scan at t + Δ")):
-        svg.text(x, 222, label, size=16, colour=MUTED)
-
-    svg.text(24, 270, "What SatTSR adds", size=20, bold=True, anchor="start")
-    frame(40, 288, 40, stroke=MUTED)
-    frame(285, 288, 62, stroke=TEAL, fill="#123B45")
-    frame(530, 288, 85, stroke=MUTED)
-    svg.arrow((198, 343), (277, 343), colour=TEAL)
-    svg.arrow((522, 343), (443, 343), colour=TEAL)
-    svg.text(115, 424, "observed", size=16)
-    svg.text(360, 424, "synthesised, synthetic=1", size=16, colour=TEAL, bold=True)
-    svg.text(605, 424, "observed", size=16)
-    svg.text(
-        360,
-        452,
-        "Δ in this project: 1 or 10 minutes (GOES-19), 30 minutes (INSAT-3DR)",
-        size=15,
-        colour=MUTED,
-    )
-    svg.save("problem-observation-gap.svg")
 
 
 def system_architecture() -> None:
@@ -184,7 +153,7 @@ def system_architecture() -> None:
         "served by FastAPI → React",
         stroke=TEAL,
     )
-    svg.save("system-architecture.svg")
+    svg.save("system-architecture")
 
 
 def model_architecture() -> None:
@@ -219,10 +188,10 @@ def model_architecture() -> None:
         "430,730 parameters",
         "did worse (H2)",
         dashed=True,
-        stroke=ORANGE,
+        stroke=MUTED,
     )
     svg.arrow((225, 212), (225, 246), colour=TEAL)
-    svg.arrow((565, 212), (565, 230), (320, 230), (320, 246), colour=ORANGE, dashed=True)
+    svg.arrow((565, 212), (565, 230), (320, 230), (320, 246), dashed=True)
     svg.node(
         120,
         248,
@@ -288,44 +257,17 @@ def model_architecture() -> None:
         360, 974, 'Note: the configuration default is flow_source="raft";', size=15, colour=MUTED
     )
     svg.text(360, 996, 'the headline experiments set it to "classical".', size=15, colour=MUTED)
-    svg.save("model-architecture.svg")
-
-
-def tech_badges() -> None:
-    """A local badge strip, so the README depends on no external image host."""
-    labels = (
-        ("Python", "3.11+"),
-        ("PyTorch", "model"),
-        ("FastAPI", "service"),
-        ("React", "dashboard"),
-    )
-    x, parts = 0, []
-    for name, note in labels:
-        left, right = 9 * len(name) + 14, 8 * len(note) + 14
-        parts.append(
-            f'<rect x="{x}" width="{left}" height="22" fill="{PANEL}"/>'
-            f'<rect x="{x + left}" width="{right}" height="22" fill="{TEAL}"/>'
-            f'<text x="{x + left / 2}" y="15" fill="{TEXT}">{name}</text>'
-            f'<text x="{x + left + right / 2}" y="15" fill="{BG}">{note}</text>'
-        )
-        x += left + right + 8
-    svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{x - 8}" height="22" role="img" '
-        'font-family="Verdana, DejaVu Sans, sans-serif" font-size="12" text-anchor="middle">'
-        "<title>Python 3.11+, PyTorch, FastAPI, React</title>" + "".join(parts) + "</svg>"
-    )
-    (ASSETS / "tech-badges.svg").write_text(svg + "\n", encoding="utf-8", newline="\n")
-    print("wrote tech-badges.svg")
+    svg.save("model-architecture")
 
 
 def main() -> None:
     argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     ).parse_args()
-    observation_gap()
-    system_architecture()
-    model_architecture()
-    tech_badges()
+    for theme in THEMES:
+        use(theme)
+        system_architecture()
+        model_architecture()
 
 
 if __name__ == "__main__":

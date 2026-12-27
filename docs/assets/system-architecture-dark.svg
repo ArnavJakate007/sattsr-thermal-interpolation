@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 640" width="720" height="640" role="img" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
 <title>SatTSR system architecture</title>
 <desc>Sensor readers build a brightness-temperature cache. Training and evaluation read the cache. Inference writes NetCDF products flagged as synthetic, which the FastAPI dashboard serves. One model is trained per sensor domain.</desc>
-<defs><marker id="am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8FA5B5"/></marker><marker id="at" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#43C4C1"/></marker><marker id="ao" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#F0A65B"/></marker></defs>
+<defs><marker id="am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8FA5B5"/></marker><marker id="at" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#43C4C1"/></marker></defs>
 <rect width="720" height="640" rx="10" fill="#101D2B"/>
 <rect x="24" y="24" width="200" height="64" rx="6" fill="#183D52" stroke="#3A5A72" stroke-width="1.5"/>
 <text x="124.0" y="51.5" font-size="18" fill="#E7EDF2" text-anchor="middle" font-weight="700">GOES-19</text>

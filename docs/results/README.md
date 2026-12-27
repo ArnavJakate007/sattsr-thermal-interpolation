@@ -8,6 +8,8 @@ These files were exported from the evaluation reports by [scripts/export_result_
 | `samples/` | One CSV per run with a row for each triplet and method: MAE, RMSE, PSNR, SSIM, pixel counts |
 | `calibration/` | Reliability bins, z-spread and calibration error for the three variance-head seeds, each on 160 test triplets. The `calibration_rerun` runs in `runs/` score the same checkpoints on a different, larger split |
 
+Charts drawn from these files are in [figures.md](figures.md).
+
 ## How the numbers are calculated
 
 - Each triplet is scored on its own; a summary value is the **unweighted mean** of the per-triplet values.

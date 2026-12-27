@@ -1,4 +1,7 @@
-"""Draw the README result charts from the tracked files under docs/results/.
+"""Draw the result charts from the tracked files under docs/results/.
+
+The README shows two, each in a light and a dark version: the MAE summary and the
+per-seed margins. The rest are linked from docs/results/figures.md.
 
 Needs no checkpoint, data or untracked report, so it runs in a fresh clone:
 
@@ -17,7 +20,6 @@ from figure_style import (
     FARNEBACK,
     LINEAR,
     MUTED,
-    ORANGE,
     RESULTS,
     SATTSR,
     TEAL,
@@ -46,131 +48,160 @@ def seeds_of(stem: str) -> list[dict]:
     return [run(f"{stem}_s{seed}") for seed in SEEDS]
 
 
+#: The two experiments, in the order every chart shows them.
+EXPERIMENTS = (
+    ("1-minute spacing  ·  H1-1min  ·  3,273 triplets", "h1_1min__test_clean_classical_1min"),
+    ("10-minute spacing  ·  H1′  ·  356 triplets", "h1prime__test_clean_classical"),
+)
+
+
+def scores(stem: str, metric: str, colours: dict[str, str]) -> list[tuple[str, float, str]]:
+    """(name, value, colour) for every method scored on one experiment."""
+    runs = seeds_of(stem)
+    found = []
+    for key, name, _ in METHODS:
+        if key == "tvl1":
+            if not stem.startswith("h1prime"):
+                continue
+            value = run("h1prime__baseline_tvl1")["mean_metrics"]["tvl1"][metric]
+        elif key == "model":
+            value = float(np.mean([r["summary"]["overall"][key][metric] for r in runs]))
+        else:
+            value = runs[0]["summary"]["overall"][key][metric]
+        found.append((name, value, colours["sattsr" if key == "model" else key]))
+    return found
+
+
+def bars(ax, rows: list[tuple[str, float, str]], text: str, colour: str, size: float) -> None:
+    """Horizontal bars from zero, each named on the axis and labelled at its end."""
+    names, values, fills = zip(*rows, strict=True)
+    y = np.arange(len(names))
+    ax.barh(y, values, height=0.64, color=fills)
+    for i, value in enumerate(values):
+        ax.annotate(
+            text.format(value),
+            (value, i),
+            xytext=(4, 0),
+            textcoords="offset points",
+            va="center",
+            fontsize=size,
+            color=colour,
+        )
+    ax.set_yticks(y, names, fontsize=size)
+    ax.set_ylim(len(names) - 0.5, -0.5)
+    ax.set_xlim(0, max(values) * 1.24)
+    ax.set_xticks([])
+    ax.grid(False)
+    ax.spines["bottom"].set_visible(False)
+    ax.tick_params(axis="y", length=0)
+
+
+def mae_summary(theme: str) -> None:
+    """The README's one results chart: mean absolute error on both experiments."""
+    colours = apply_style(theme)
+    fig, axes = plt.subplots(1, 2, figsize=(8.23, 2.5), layout="constrained")
+    fig.suptitle(
+        "Mean absolute error on held-out GOES-19, in kelvin (shorter is better)",
+        fontsize=12,
+        fontweight="bold",
+    )
+    headings = ("1-minute spacing", "10-minute spacing")
+    for ax, heading, (_, stem) in zip(axes, headings, EXPERIMENTS, strict=True):
+        bars(ax, scores(stem, "mae", colours), "{:.3f}", colours["text"], 10.5)
+        ax.set_title(heading, fontsize=11, loc="left")
+    save(fig, f"results/mae-summary-{theme}.png", dpi=200)
+
+
 def model_comparison() -> None:
     """MAE, RMSE and PSNR of every method, one row per experiment, axes from zero."""
-    tvl1 = run("h1prime__baseline_tvl1")["mean_metrics"]["tvl1"]
-    rows = (
-        ("H1-1min  ·  1-minute GOES-19  ·  3,273 triplets", "h1_1min__test_clean_classical_1min"),
-        ("H1′  ·  10-minute mesoscale GOES-19  ·  356 triplets", "h1prime__test_clean_classical"),
-    )
+    colours = apply_style()
     metrics = (
-        ("mae", "MAE (K)  lower is better"),
-        ("rmse", "RMSE (K)  lower is better"),
-        ("psnr", "PSNR (dB)  higher is better"),
+        ("mae", "MAE (K), lower is better", "{:.3f}"),
+        ("rmse", "RMSE (K), lower is better", "{:.3f}"),
+        ("psnr", "PSNR (dB), higher is better", "{:.1f}"),
     )
-    fig = plt.figure(figsize=(8.8, 7.6), layout="constrained")
-    fig.suptitle(
-        "Every method on the same held-out frames", color=TEXT, fontsize=14, fontweight="bold"
-    )
-    for sub, (heading, stem) in zip(fig.subfigures(2, 1), rows, strict=True):
+    fig = plt.figure(figsize=(8.8, 5.2), layout="constrained")
+    fig.suptitle("Every method on the same held-out frames", fontsize=14, fontweight="bold")
+    for sub, (heading, stem) in zip(fig.subfigures(2, 1), EXPERIMENTS, strict=True):
         sub.set_facecolor(BACKGROUND)
         sub.suptitle(heading, color=TEAL, fontsize=11.5)
-        runs = seeds_of(stem)
-        for ax, (metric, label) in zip(sub.subplots(1, 3), metrics, strict=True):
-            names, values, colours, dots = [], [], [], []
-            for key, name, colour in METHODS:
-                if key == "tvl1":
-                    if not stem.startswith("h1prime"):
-                        continue
-                    per_seed = [tvl1[metric]]
-                elif key == "model":
-                    per_seed = [r["summary"]["overall"][key][metric] for r in runs]
-                else:
-                    per_seed = [runs[0]["summary"]["overall"][key][metric]]
-                names.append(name)
-                values.append(float(np.mean(per_seed)))
-                colours.append(colour)
-                dots.append(per_seed if key == "model" else [])
-            x = np.arange(len(names))
-            ax.bar(x, values, width=0.68, color=colours)
-            for i, (value, per_seed) in enumerate(zip(values, dots, strict=True)):
-                text = f"{value:.1f}" if metric == "psnr" else f"{value:.3f}"
-                ax.annotate(
-                    text,
-                    (i, value),
-                    xytext=(0, 3),
-                    textcoords="offset points",
-                    ha="center",
-                    fontsize=9.5,
-                    color=TEXT,
-                )
-                if per_seed:
-                    ax.plot([i] * len(per_seed), per_seed, "o", ms=3.5, color=TEXT)
-            ax.set_xticks(x, names, rotation=35, ha="right", fontsize=9.5)
-            ax.set_ylim(0, max(values) * 1.18)
-            ax.set_title(label, fontsize=10)
-            ax.grid(axis="x", visible=False)
-    fig.text(
-        0.5,
-        -0.02,
-        "SatTSR bars are the mean of seeds 1337, 2024 and 7; dots are the seeds. "
-        "TV-L1 was scored on H1′ only.",
-        ha="center",
+        for ax, (metric, label, text) in zip(sub.subplots(1, 3), metrics, strict=True):
+            bars(ax, scores(stem, metric, colours), text, TEXT, 9.5)
+            ax.set_title(label, fontsize=10, loc="left")
+    fig.supxlabel(
+        "SatTSR is the mean of seeds 1337, 2024 and 7. TV-L1 was scored on H1′ only.",
         color=MUTED,
         fontsize=9,
     )
     save(fig, "results/model-comparison.png")
 
 
-def seed_consistency() -> None:
+def seed_consistency(theme: str) -> None:
     """Per-seed MAE margin over Farneback with 95% week-block intervals."""
+    colours = apply_style(theme)
+    accepted, neutral = colours["sattsr"], colours["muted"]
     panels = (
         (
-            "H1 as run  ·  10-minute test  ·  REJECTED (1 of 3 seeds)",
+            "✗  First test, 10-minute (H1): REJECTED, 1 of 3 seeds",
             "test_10min__test_clean_classical",
-            ORANGE,
+            colours["text"],
         ),
         (
-            "H1 re-run, protocol-corrected  ·  post-hoc, verdict unchanged",
+            "Same test re-run after a protocol fix (post-hoc: does not change the verdict)",
             "test_fixed__test_clean_classical",
-            MUTED,
+            neutral,
         ),
         (
-            "H1′  ·  10-minute mesoscale  ·  accepted (3 of 3)",
+            "✓  New 10-minute hold-out (H1′): accepted, 3 of 3",
             "h1prime__test_clean_classical",
-            TEAL,
+            accepted,
         ),
         (
-            "H1-1min  ·  1-minute  ·  accepted (s1337 checkpoint overwritten)",
+            "✓  1-minute (H1-1min): accepted (hollow: checkpoint since overwritten)",
             "h1_1min__test_clean_classical_1min",
-            TEAL,
+            accepted,
         ),
     )
-    fig, axes = plt.subplots(4, 1, figsize=(8.8, 7.6), sharex=True, layout="constrained")
-    fig.suptitle("SatTSR minus Farneback, per training seed", fontsize=14, fontweight="bold")
+    fig, axes = plt.subplots(4, 1, figsize=(8.23, 6.2), sharex=True, layout="constrained")
+    fig.suptitle(
+        "SatTSR's error advantage over Farneback, per training seed",
+        fontsize=12,
+        fontweight="bold",
+    )
     for ax, (title, stem, colour) in zip(axes, panels, strict=True):
         for y, (seed, data) in enumerate(zip(SEEDS, seeds_of(stem), strict=True)):
             ci = data["intervals"]["mae_vs_farneback"]
-            ax.plot([ci["lo"], ci["hi"]], [y, y], color=SATTSR, lw=2)
+            ax.plot([ci["lo"], ci["hi"]], [y, y], color=colours["sattsr"], lw=2)
             hollow = (stem, seed) in UNVERIFIABLE
             ax.plot(
                 ci["estimate"],
                 y,
                 "o",
-                ms=8,
-                color=BACKGROUND if hollow else SATTSR,
-                mec=SATTSR,
+                ms=7,
+                color=colours["background"] if hollow else colours["sattsr"],
+                mec=colours["sattsr"],
                 mew=2,
             )
             ax.annotate(
                 f"{ci['estimate']:+.3f} K",
                 (ci["hi"], y),
-                xytext=(8, 0),
+                xytext=(7, 0),
                 textcoords="offset points",
                 va="center",
                 fontsize=9.5,
             )
-        ax.axvline(0, color=TEXT, lw=1, ls="--")
+        ax.axvline(0, color=colours["text"], lw=1, ls="--")
         ax.set_yticks(range(3), [f"seed {s}" for s in SEEDS], fontsize=9.5)
         ax.set_ylim(2.6, -0.6)
         ax.set_title(title, fontsize=10.5, color=colour, loc="left")
         ax.grid(axis="y", visible=False)
     axes[-1].set_xlim(-0.27, 0.34)
     axes[-1].set_xlabel(
-        "MAE margin in kelvin  ·  right of zero = SatTSR has the lower error\n"
-        "bars: 95% block-bootstrap interval (week blocks)"
+        "MAE margin in kelvin: right of zero means SatTSR has the lower error\n"
+        "bars are 95% block-bootstrap intervals (week blocks)",
+        fontsize=10,
     )
-    save(fig, "results/seed-consistency.png")
+    save(fig, f"results/seed-consistency-{theme}.png", dpi=200)
 
 
 def improvement() -> None:
@@ -195,7 +226,15 @@ def improvement() -> None:
                 overall = data["summary"]["overall"]
                 margins.append(overall["model"]["psnr"] - overall[other]["psnr"])
             mean = float(np.mean(margins))
-            ax.barh(y, mean, height=0.5, color=colour)
+            rejected = "REJECTED" in studies[y][0]
+            ax.barh(
+                y,
+                mean,
+                height=0.5,
+                color=colour,
+                alpha=0.4 if rejected else 1.0,
+                hatch="///" if rejected else None,
+            )
             ax.plot(margins, [y] * 3, "o", ms=5, color=TEXT, mec=BACKGROUND, mew=1)
             ax.annotate(
                 f"mean {mean:+.2f}",
@@ -223,11 +262,12 @@ def improvement() -> None:
 def uncertainty() -> None:
     """Reliability diagrams from the recorded calibration bins."""
     fig, axes = plt.subplots(
-        1, 3, figsize=(8.8, 3.9), sharex=True, sharey=True, layout="constrained"
+        1, 3, figsize=(8.8, 4.2), sharex=True, sharey=True, layout="constrained"
     )
     fig.suptitle(
-        "Predicted uncertainty against actual error  ·  160 test triplets per seed",
-        fontsize=13,
+        "Predicted uncertainty against actual error  ·  160 test triplets per seed\n"
+        "dashed: perfect  ·  rule: z-spread in [0.90, 1.10], calibration error < 0.20 K",
+        fontsize=11.5,
         fontweight="bold",
     )
     records = [
@@ -262,7 +302,7 @@ def uncertainty() -> None:
         ax.set_title(
             f"seed {seed}: {'meets rule' if passes else 'misses rule'}",
             fontsize=11,
-            color=TEAL if passes else ORANGE,
+            color=TEAL if passes else TEXT,
         )
         ax.text(
             0.04,
@@ -275,15 +315,9 @@ def uncertainty() -> None:
         ax.set_aspect("equal")
         ax.set_xlim(0, top)
         ax.set_ylim(0, top)
-        ax.set_xlabel("predicted σ (K)")
     axes[0].set_ylabel("observed RMSE (K)")
     axes[2].legend(loc="lower right", fontsize=8.5)
-    fig.supxlabel(
-        "dashed: perfect calibration  ·  rule: z-spread in [0.90, 1.10] and "
-        "calibration error < 0.20 K, all pixels",
-        color=MUTED,
-        fontsize=9,
-    )
+    fig.supxlabel("predicted σ (K)", fontsize=10.5)
     save(fig, "results/uncertainty-calibration.png")
 
 
@@ -291,9 +325,11 @@ def main() -> None:
     argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     ).parse_args()
+    for theme in ("light", "dark"):
+        mae_summary(theme)
+        seed_consistency(theme)
     apply_style()
     model_comparison()
-    seed_consistency()
     improvement()
     uncertainty()
 

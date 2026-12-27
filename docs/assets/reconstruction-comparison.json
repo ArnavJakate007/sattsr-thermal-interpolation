@@ -1,14 +1,14 @@
 {
   "figure": "reconstruction-comparison.png",
   "script": "scripts/make_comparison_figures.py",
-  "git_commit": "f057037c9222e7db24dc9e62803a8b2bc5af94d2",
+  "git_commit": "7ffced6cb9d1fc27831a124fdd85f3c9bf566dbe",
   "checkpoint": "checkpoints/clean_classical_s1337/best.pt",
   "checkpoint_sha256": "f5c115b1bff91aaa81e456a7622f0892abcf9447dabc7b0981da697b2369dac9",
   "recorded_run": "docs/results/runs/h1prime__test_clean_classical_s1337.json",
   "selection_rule": "order by SatTSR per-sample MAE (ties: earlier time); k = ceil(q * n)",
   "brightness_temperature_range_k": [
-    203.0,
-    296.0
+    180.0,
+    310.0
   ],
   "error_range_k": [
     0,
